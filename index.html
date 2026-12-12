@@ -366,6 +366,19 @@ button{font-family:inherit}
 .kpi .val .ico{display:inline-flex;vertical-align:middle;margin-right:6px}
 .kpi .val .ico svg{width:20px;height:20px}
 .kpi.ok .ico{color:var(--ok)} .kpi.bad .ico{color:var(--bad)}
+/* Hoja: Consultas */
+.con-barra{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:14px}
+.con-barra .btn-ghost{height:32px}
+.con-barra .btn-ghost[aria-pressed="true"]{background:linear-gradient(135deg,rgba(110,231,255,.16),rgba(167,139,250,.2));border-color:rgba(110,231,255,.4);color:var(--text)}
+.con-barra .der{margin-left:auto;display:flex;align-items:center;gap:10px}
+#tabla-con{min-width:820px}
+.estado-con{display:inline-flex;align-items:center;gap:7px;font-size:13px}
+.estado-con i{width:8px;height:8px;border-radius:50%;flex:none}
+.estado-con.si i{background:var(--good);box-shadow:0 0 8px rgba(94,240,196,.6)}
+.estado-con.no{color:var(--dim)} .estado-con.no i{border:1.5px solid var(--dim)}
+.vio{font:500 11px var(--mono);letter-spacing:.04em;padding:3px 8px;border-radius:999px;border:1px solid var(--line-2);color:var(--muted);white-space:nowrap}
+.vio.N{color:var(--good);border-color:rgba(94,240,196,.35);background:rgba(94,240,196,.06)}
+.vio.P{color:var(--warn);border-color:rgba(255,207,107,.35);background:rgba(255,207,107,.05)}
 .histo{display:grid;gap:10px}
 .histo-fila{display:grid;grid-template-columns:72px 1fr;align-items:center;gap:12px}
 .histo-lbl{font:500 12px var(--mono);color:var(--text-2);text-align:right}
@@ -707,12 +720,18 @@ button{font-family:inherit}
       <div class="pane-scroll" id="resumen"></div>
     </div>
 
+    <!-- Hoja: Consultas -->
+    <div class="pane" id="pane-consultas" hidden>
+      <div class="pane-scroll" id="consultas"></div>
+    </div>
+
     <footer class="hojabar">
       <nav class="tabs" role="tablist">
         <button class="tab activo" data-pane="notas" role="tab"><span class="pt"></span>Notas</button>
         <button class="tab" data-pane="evals" role="tab"><span class="pt"></span>Evaluaciones</button>
         <button class="tab" data-pane="est" role="tab"><span class="pt"></span>Estudiantes</button>
         <button class="tab" data-pane="resumen" role="tab"><span class="pt"></span>Resumen</button>
+        <button class="tab" data-pane="consultas" role="tab"><span class="pt"></span>Consultas</button>
       </nav>
       <div class="estado-barra" id="estado-barra"></div>
     </footer>
@@ -875,7 +894,7 @@ function gas(fn, ...args) {
 }
 
 // Modo local: la clave se lee de Codigo.js (cargado solo en local). En Apps Script nunca llega al navegador.
-const LS_DB = 'notasG5.db.v1', LS_CLAVE = 'notasG5.clave.v1';
+const LS_DB = 'notasG5.db.v1', LS_CLAVE = 'notasG5.clave.v1', LS_CON = 'notasG5.consultas.v1';
 function hashSimple(s) { let h = 2166136261; for (const ch of s) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); }
 /** Pauta del Control II: 1A = 1 pt, 1B = 2 pts, 2A = 1 pt, 2B = 2 pts (total 6). */
 function pautaControl() { return [{ id: '1A', max: 1 }, { id: '1B', max: 2 }, { id: '2A', max: 1 }, { id: '2B', max: 2 }]; }
@@ -931,8 +950,17 @@ const Local = {
     await espera(450);
     const r = normRut(rut);
     if (!r || !rutValido(r)) return { ok: false, error: 'RUT inválido. Revisa el dígito verificador.' };
-    return consultaLocal(this.db(), r);
+    const res = consultaLocal(this.db(), r);
+    if (res.ok) { // mismo registro que el servidor: [veces, última, primera, qué vio]
+      const reg = this.regConsultas(), a = reg[r] || [0, 0, Date.now(), ''];
+      const evs = res.evals || [];
+      reg[r] = [a[0] + 1, Date.now(), a[2], !evs.length ? 'O' : evs.some(e => esNota(e.nota)) ? 'N' : 'P'];
+      try { localStorage.setItem(LS_CON, JSON.stringify(reg)); } catch (e) {}
+    }
+    return res;
   },
+  regConsultas() { try { return JSON.parse(localStorage.getItem(LS_CON)) || {}; } catch (e) { return {}; } },
+  async consultas(t) { await espera(200); return t === 'local' ? { ok: true, consultas: this.regConsultas(), ahora: Date.now() } : { ok: false, error: 'sesion' }; },
   async cambiarClave(t, a, n) {
     await espera(250);
     if (!this.claveOk(a)) return { ok: false, error: 'La clave actual no coincide.' };
@@ -957,15 +985,17 @@ const API = window.MODO_GAS ? {
   cargar: t => gas('apiCargar', t),
   guardar: (t, db, rev) => gas('apiGuardar', t, db, rev),
   consulta: rut => gas('apiConsultaEstudiante', rut),
-  cambiarClave: (t, a, n) => gas('apiCambiarClave', t, a, n)
+  cambiarClave: (t, a, n) => gas('apiCambiarClave', t, a, n),
+  consultas: t => gas('apiConsultas', t)
 } : window.MODO_REMOTO ? {
   login: c => remoto('login', c),
   cargar: t => remoto('cargar', t),
   guardar: (t, db, rev) => remoto('guardar', t, db, rev),
   consulta: rut => remoto('consulta', rut),
-  cambiarClave: (t, a, n) => remoto('cambiarClave', t, a, n)
+  cambiarClave: (t, a, n) => remoto('cambiarClave', t, a, n),
+  consultas: t => remoto('consultas', t)
 } : window.EN_PREPARACION ? {
-  login: sinConexion, cargar: sinConexion, guardar: sinConexion, consulta: sinConexion, cambiarClave: sinConexion
+  login: sinConexion, cargar: sinConexion, guardar: sinConexion, consulta: sinConexion, cambiarClave: sinConexion, consultas: sinConexion
 } : Local;
 
 /* ════════════════════ Cosmos (fondo de estrellas) ════════════════════ */
@@ -1293,7 +1323,7 @@ async function salirAyudante() {
     }
   }
   store.del('g5.token');
-  S.token = null; S.db = null;
+  S.token = null; S.db = null; CON.datos = null; CON.error = '';
   ir('inicio');
 }
 $('#ayu-salir').addEventListener('click', salirAyudante);
@@ -1395,11 +1425,12 @@ function irPane(p) {
   terminarEdicion(true);
   S.pane = p;
   $$('.tab').forEach(t => t.classList.toggle('activo', t.dataset.pane === p));
-  ['notas', 'evals', 'est', 'resumen'].forEach(x => { $('#pane-' + x).hidden = x !== p; });
+  ['notas', 'evals', 'est', 'resumen', 'consultas'].forEach(x => { $('#pane-' + x).hidden = x !== p; });
   if (p === 'notas') { renderGrid(); setTimeout(enfocarKb, 30); }
   if (p === 'evals') renderEvals();
   if (p === 'est') renderEstudiantes();
   if (p === 'resumen') renderResumen();
+  if (p === 'consultas') renderConsultas(true);
   actualizarBarra();
 }
 $$('.tab').forEach(t => t.addEventListener('click', () => irPane(t.dataset.pane)));
@@ -2407,6 +2438,101 @@ function renderResumen() {
       </div>
     </div>`;
 }
+
+/* ════════════════════ Hoja: Consultas ════════════════════ */
+// Registro por RUT: [veces, última (ms), primera (ms), qué vio en la última: N = su nota · P = pendiente · O = sin publicar]
+const CON = { datos: null, ahora: 0, filtro: 'todos', orden: 'lista', cargando: false, error: '' };
+const VIO = { N: 'Su nota', P: 'Pendiente', O: 'Sin publicar' };
+const VIO_TIP = { N: 'En su última consulta ya tenía su nota', P: 'La evaluación estaba publicada, pero aún sin su nota', O: 'Aún no había ninguna evaluación publicada' };
+
+function hace(ms, ahora) {
+  const s = Math.max(0, Math.round((ahora - ms) / 1000));
+  if (s < 60) return 'hace un momento';
+  const m = Math.round(s / 60); if (m < 60) return `hace ${m} min`;
+  const h = Math.round(m / 60); if (h < 24) return `hace ${h} h`;
+  const d = Math.round(h / 24); return d === 1 ? 'hace 1 día' : `hace ${d} días`;
+}
+
+async function renderConsultas(recargar) {
+  if (recargar && !CON.cargando) {
+    CON.cargando = true; CON.error = '';
+    if (!CON.datos) pintarConsultas();
+    try {
+      let r = await API.consultas(S.token);
+      if (r && r.error === 'sesion' && await reautenticar()) r = await API.consultas(S.token);
+      if (r && r.ok) { CON.datos = r.consultas || {}; CON.ahora = Number(r.ahora) || Date.now(); }
+      else CON.error = (r && r.error === 'sesion') ? 'Tu sesión expiró.' : (r && r.error) || 'No se pudo cargar el registro.';
+    } catch (e) { CON.error = 'Sin conexión con el servidor.'; }
+    CON.cargando = false;
+  }
+  if (S.pane === 'consultas' && S.db) pintarConsultas();
+}
+
+function pintarConsultas() {
+  const cont = $('#consultas'), db = S.db;
+  if (!CON.datos) {
+    cont.innerHTML = `<div class="cards"><section class="card ancha"><h3>Consultas de estudiantes</h3>
+      <p class="${CON.error ? '' : 'muted'}" style="margin:0;${CON.error ? 'color:var(--bad)' : ''}">${CON.error ? esc(CON.error) : 'Cargando registro…'}</p>
+      ${CON.error ? '<div class="con-barra" style="margin:14px 0 0"><button class="btn-ghost" data-a="recargar">Reintentar</button></div>' : ''}</section></div>`;
+    return;
+  }
+  const ahora = CON.ahora || Date.now();
+  const filas = db.estudiantes.map(s => ({ s, r: CON.datos[s.rut] || null }));
+  const si = filas.filter(x => x.r), no = filas.length - si.length;
+  const vieron = si.filter(x => x.r[3] === 'N').length;
+  const total = si.reduce((a, x) => a + (Number(x.r[0]) || 0), 0);
+  const ult = si.slice().sort((a, b) => b.r[1] - a.r[1])[0];
+  const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '–';
+
+  let lista = CON.filtro === 'si' ? si : CON.filtro === 'no' ? filas.filter(x => !x.r) : CON.filtro === 'nota' ? si.filter(x => x.r[3] === 'N') : filas.slice();
+  if (CON.orden === 'reciente') lista = lista.slice().sort((a, b) => (b.r ? b.r[1] : -1) - (a.r ? a.r[1] : -1) || a.s.n - b.s.n);
+
+  const filtro = (id, txt, n) => `<button class="btn-ghost" data-f="${id}" aria-pressed="${CON.filtro === id}">${txt} <span class="muted num">${n}</span></button>`;
+  const cuerpo = lista.map(({ s, r }) => {
+    const fechaTxt = r ? fmtFecha(new Date(r[1]).toISOString()) : '';
+    const primera = r && r[2] ? 'Primera consulta: ' + fmtFecha(new Date(r[2]).toISOString()) : '';
+    return `<tr>
+      <td class="num" style="text-align:center;color:var(--muted)">${s.n}</td>
+      <td>${esc(titulo(s.nombre))}</td>
+      <td class="mono" style="color:var(--text-2)">${esc(fmtRut(s.rut))}</td>
+      <td>${r ? '<span class="estado-con si"><i></i>Consultó</span>' : '<span class="estado-con no"><i></i>No ha consultado</span>'}</td>
+      <td class="num">${r ? r[0] : '–'}</td>
+      <td ${primera ? `title="${esc(primera)}"` : ''}>${r ? `${esc(fechaTxt)} <span class="muted" style="font-size:12px">· ${hace(r[1], ahora)}</span>` : '<span class="muted">–</span>'}</td>
+      <td>${r && VIO[r[3]] ? `<span class="vio ${r[3]}" title="${esc(VIO_TIP[r[3]])}">${VIO[r[3]]}</span>` : ''}</td>
+    </tr>`;
+  }).join('');
+
+  cont.innerHTML = `
+    <div class="kpis">
+      <div class="kpi ok"><div class="lbl">Consultaron</div><div class="val"><span class="ico">${ico('check')}</span>${si.length}<span style="color:var(--dim);font-size:20px"> / ${filas.length}</span></div><div class="det">${pct(si.length, filas.length)}</div></div>
+      <div class="kpi"><div class="lbl">Sin consultar</div><div class="val">${no}</div><div class="det">${pct(no, filas.length)}</div></div>
+      <div class="kpi"><div class="lbl">Vieron su nota</div><div class="val">${vieron}</div><div class="det">en su última consulta</div></div>
+      <div class="kpi"><div class="lbl">Última consulta</div><div class="val" style="font-size:20px;margin-top:10px">${ult ? esc(hace(ult.r[1], ahora)) : '–'}</div><div class="det">${ult ? esc(titulo(ult.s.nombre)) : `${total} consultas`}</div></div>
+    </div>
+    <div class="cards"><section class="card ancha">
+      <h3>Consultas de estudiantes</h3>
+      <p class="desc">Se anota cada vez que un estudiante entra con su RUT, tenga o no su nota. Tu <b>Vista previa</b> no cuenta. Pasa el mouse por la fecha para ver la primera consulta.</p>
+      <div class="con-barra">
+        ${filtro('todos', 'Todos', filas.length)}${filtro('si', 'Consultaron', si.length)}${filtro('no', 'Sin consultar', no)}${filtro('nota', 'Vieron su nota', vieron)}
+        <div class="der">
+          <button class="btn-ghost" data-a="orden" aria-pressed="${CON.orden === 'reciente'}">Más recientes primero</button>
+          <button class="btn-ghost" data-a="recargar" ${CON.cargando ? 'disabled' : ''}>${CON.cargando ? 'Actualizando…' : 'Actualizar'}</button>
+        </div>
+      </div>
+      ${CON.error ? `<p style="color:var(--bad);margin:0 0 12px">${esc(CON.error)}</p>` : ''}
+      <div style="overflow:auto"><table class="tabla" id="tabla-con">
+        <thead><tr><th style="width:56px">N°</th><th>Estudiante</th><th style="width:130px">RUT</th><th style="width:160px">Estado</th><th style="width:70px;text-align:right">Veces</th><th style="width:250px">Última consulta</th><th style="width:120px">Qué vio</th></tr></thead>
+        <tbody>${cuerpo || '<tr><td colspan="7" class="muted">Nadie en este filtro.</td></tr>'}</tbody>
+      </table></div>
+    </section></div>`;
+}
+
+$('#consultas').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.f) { CON.filtro = b.dataset.f; pintarConsultas(); }
+  else if (b.dataset.a === 'orden') { CON.orden = CON.orden === 'reciente' ? 'lista' : 'reciente'; pintarConsultas(); }
+  else if (b.dataset.a === 'recargar') renderConsultas(true);
+});
 
 /* ════════════════════ Exportar ════════════════════ */
 function tablaCompleta() {
